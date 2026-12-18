@@ -3,7 +3,7 @@ window.App = window.App || {};
 App.Items = {
   items: [],
   currentSort: { field: 'name', direction: 'asc' },
-  currentFilters: { category: 'all', location: 'all', search: '' },
+  currentFilters: { category: 'all', location: 'all', search: '', deadline: 'all' },
   viewMode: 'grid', // 'grid' | 'table'
   selectedIds: new Set(),
   searchExplanations: [],
@@ -393,6 +393,12 @@ App.Items = {
       });
     }
 
+    const deadline = this.currentFilters.deadline;
+    if (deadline !== 'all') {
+      const today = this.calendarDay();
+      result = result.filter(item => this.deadlineGroup(item, today) === deadline);
+    }
+
     // 3. Inteligentní vyhledávání (Fuzzy + multi-term + synonyma + náhrady)
     if (this.currentFilters.search) {
       const searchRes = App.AI ? App.AI.smartSearch(result, this.currentFilters.search) : { items: result, explanations: [] };
@@ -421,8 +427,8 @@ App.Items = {
       let valA, valB;
 
       if (field === 'expiration') {
-        valA = a.expirations && a.expirations.length > 0 ? new Date(Math.min(...a.expirations.map(e => new Date(e.date).getTime()))).getTime() : new Date('2099-01-01').getTime();
-        valB = b.expirations && b.expirations.length > 0 ? new Date(Math.min(...b.expirations.map(e => new Date(e.date).getTime()))).getTime() : new Date('2099-01-01').getTime();
+        valA = this.earliestExpiration(a)?.day;
+        valB = this.earliestExpiration(b)?.day;
       } else if (field === 'category') {
         valA = this.getCategoryLabel(a.category);
         valB = this.getCategoryLabel(b.category);
@@ -581,6 +587,72 @@ App.Items = {
     });
   },
 
+  setupStockOverview() {
+    document.getElementById('stock-overview')?.addEventListener('click', event => {
+      const button = event.target.closest('[data-stock-filter]');
+      if (!button) return;
+      const deadline = button.dataset.stockFilter;
+      this.currentFilters.deadline = deadline;
+      if (deadline === 'soon' || deadline === 'past') this.setSort('expiration', 'asc');
+      else this.renderItems();
+    });
+    document.getElementById('clear-stock-filters')?.addEventListener('click', () => {
+      this.currentFilters = { category: 'all', location: 'all', search: '', deadline: 'all' };
+      const search = document.getElementById('search-input');
+      if (search) search.value = '';
+      document.querySelectorAll('#category-tabs [data-category]').forEach(button =>
+        button.classList.toggle('active', button.dataset.category === 'all'));
+      document.querySelectorAll('#location-filters [data-location]').forEach(button =>
+        button.classList.toggle('active', button.dataset.location === 'all'));
+      this.renderItems();
+      document.querySelector('[data-stock-filter="all"]')?.focus();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) this.renderItems();
+    });
+  },
+
+  // Compare civil calendar dates independently of timezone and daylight saving.
+  calendarDay(value = new Date()) {
+    if (value instanceof Date) {
+      return Date.UTC(value.getFullYear(), value.getMonth(), value.getDate()) / 86400000;
+    }
+    const parts = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!parts) return NaN;
+    const day = Date.UTC(+parts[1], +parts[2] - 1, +parts[3]);
+    const date = new Date(day);
+    return date.toISOString().slice(0, 10) === value ? day / 86400000 : NaN;
+  },
+
+  earliestExpiration(item) {
+    let earliest = null;
+    for (const expiration of item.expirations || []) {
+      const day = this.calendarDay(expiration.date);
+      if (Number.isFinite(day) && (!earliest || day < earliest.day)) earliest = { expiration, day };
+    }
+    return earliest;
+  },
+
+  deadlineGroup(item, today) {
+    const earliest = this.earliestExpiration(item);
+    if (!earliest) return 'undated';
+    const days = earliest.day - today;
+    return days < 0 ? 'past' : days <= 7 ? 'soon' : 'later';
+  },
+
+  renderStockOverview(visibleCount) {
+    const today = this.calendarDay();
+    const counts = { all: this.items.length, soon: 0, past: 0, undated: 0, later: 0 };
+    for (const item of this.items) counts[this.deadlineGroup(item, today)]++;
+    document.querySelectorAll('[data-stock-filter]').forEach(button => {
+      const key = button.dataset.stockFilter;
+      button.querySelector('strong').textContent = counts[key];
+      button.setAttribute('aria-pressed', String(this.currentFilters.deadline === key));
+    });
+    const text = document.getElementById('stock-results');
+    if (text) text.textContent = `Zobrazeno ${visibleCount} z ${counts.all} · U odhadů zkontrolujte údaj na obalu.`;
+  },
+
   renderItems() {
     const container = document.getElementById('items-container');
     const emptyState = document.getElementById('empty-state');
@@ -590,10 +662,16 @@ App.Items = {
     this.updateFilterVisibility();
 
     const items = this.getFilteredAndSorted();
-    
+    this.renderStockOverview(items.length);
+
     if (items.length === 0) {
       container.innerHTML = '';
       if (emptyState) emptyState.classList.remove('hidden');
+      const filtered = this.currentFilters.category !== 'all' || this.currentFilters.location !== 'all' ||
+        Boolean(this.currentFilters.search) || this.currentFilters.deadline !== 'all';
+      const emptyText = document.getElementById('inventory-empty-text');
+      if (emptyText) emptyText.textContent = filtered ? 'Filtrům neodpovídá žádná potravina.' : 'Zatím nemáte žádné potraviny.';
+      document.getElementById('clear-stock-filters')?.classList.toggle('hidden', !filtered);
       this.renderBulkBar();
       return;
     }
@@ -746,18 +824,14 @@ App.Items = {
   },
 
   getExpirationStatus(item) {
-    if (!item.expirations || item.expirations.length === 0) {
+    const match = this.earliestExpiration(item);
+    if (!match) {
       return { status: 'ok', text: 'Bez expirace', daysLeft: Infinity, isBestBefore: false };
     }
 
-    const sortedExps = [...item.expirations].sort((a, b) => new Date(a.date) - new Date(b.date));
-    const earliest = sortedExps[0];
-    const expDate = new Date(earliest.date);
-    const today = new Date();
-    today.setHours(0,0,0,0);
-    
-    const diffTime = expDate - today;
-    const daysLeft = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    const { expiration: earliest, day } = match;
+    const expDate = new Date(day * 86400000);
+    const daysLeft = day - this.calendarDay();
     
     let status = 'ok';
     if (daysLeft < 0) status = 'expired';
@@ -766,7 +840,7 @@ App.Items = {
 
     const isBestBefore = earliest.type === 'minimalni_trvanlivost';
     const typeLabel = isBestBefore ? 'Min. trvanlivost' : 'Spotřebujte do';
-    const dateStr = expDate.toLocaleDateString('cs-CZ');
+    const dateStr = expDate.toLocaleDateString('cs-CZ', { timeZone: 'UTC' });
     let text = dateStr;
     
     if (daysLeft < 0) {
@@ -781,6 +855,7 @@ App.Items = {
       text = `🟢 Do ${dateStr} (${isBestBefore ? 'MT' : 'SD'})`;
     }
 
+    if (earliest.aiPredicted) text = `Odhad · ${text}`;
     return { status, text, daysLeft, isBestBefore, earliestDate: expDate };
   },
 

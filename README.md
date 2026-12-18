@@ -16,6 +16,12 @@ Moderní Progressive Web App (PWA) pro sledování zásob potravin v domácnosti
 - Třídění podle umístění (lednice, mrazák, spíž, šuplík, skříň, police)
 - Řazení podle názvu, data spotřeby, kategorie, umístění, ceny, množství
 
+### Přehled zásob
+
+- Rychlé filtry pro termíny do 7 dní, uplynulé termíny a položky bez termínu. Kombinují se s kategorií, umístěním a hledáním.
+- Odhad aplikace je označený. Rozhodující je údaj na obalu.
+- Na podporovaných telefonech lze neodškrtnutý nákupní seznam sdílet systémovou nabídkou. Kopírování zůstává dostupné.
+
 ### ⚠️ Upozornění na expiraci
 
 - Barevné kódování: 🟢 OK (7+ dní) | 🟡 Varování (3–7 dní) | 🟠 Nebezpečí (1–3 dny) | 🔴 Prošlé

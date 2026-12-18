@@ -74,7 +74,7 @@ App.Shopping = {
   },
 
   // Zkopírování nákupního seznamu do schránky pro SMS / WhatsApp
-  async copyToClipboard() {
+  async copyToClipboard(preferShare = false) {
     const pendingItems = this.items.filter(i => !i.checked);
     if (pendingItems.length === 0) {
       if (App.Main) App.Main.showToast('Nákupní seznam je prázdný.', 'info', 2000);
@@ -88,6 +88,14 @@ App.Shopping = {
     });
 
     const text = lines.join('\n');
+    if (preferShare && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: 'Nákupní seznam', text });
+        return;
+      } catch (error) {
+        if (error.name === 'AbortError') return;
+      }
+    }
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
@@ -251,6 +259,11 @@ App.Shopping = {
       });
     }
 
+    const btnShare = document.getElementById('btn-shopping-share');
+    if (btnShare && typeof navigator.share === 'function') {
+      btnShare.classList.remove('hidden');
+      btnShare.addEventListener('click', () => this.copyToClipboard(true));
+    }
     const btnCopy = document.getElementById('btn-shopping-copy');
     if (btnCopy) {
       btnCopy.addEventListener('click', () => this.copyToClipboard());

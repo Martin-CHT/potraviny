@@ -37,6 +37,7 @@ App.Main = {
       if (App.Items && typeof App.Items.loadItems === 'function') {
         await App.Items.loadItems();
         App.Items.renderItems();
+        App.Items.setupStockOverview();
         App.Items.setupCategoryTabs();
         App.Items.setupLocationFilters();
         App.Items.setupSortModal();
@@ -135,6 +136,7 @@ App.Main = {
     // Listen for items updates
     window.addEventListener('app:items-updated', () => {
       if (App.Notifications) App.Notifications.updateNotificationBadge();
+      App.Items?.renderItems();
     });
 
     // Zkontrolovat URL parametry pro automatické přihlášení k synchronizaci (?sync=fráze&url=...)
@@ -554,6 +556,7 @@ App.Main = {
     const date = expData ? expData.date : '';
     const type = expData ? expData.type : 'spotrebujte_do';
     const qty = expData ? (expData.quantity || 1) : 1;
+    row.dataset.estimated = expData?.aiPredicted ? 'true' : 'false';
 
     row.innerHTML = `
       <input type="hidden" class="exp-id" value="${id}">
@@ -570,6 +573,14 @@ App.Main = {
       row.remove();
     });
 
+    if (expData?.aiPredicted) {
+      const input = row.querySelector('.exp-date');
+      input.title = 'Odhad aplikace. Datum ověřte na obalu.';
+      input.addEventListener('change', () => {
+        row.dataset.estimated = String(input.value === date);
+        input.title = input.value === date ? 'Odhad aplikace. Datum ověřte na obalu.' : '';
+      });
+    }
     container.appendChild(row);
   },
 
@@ -598,7 +609,7 @@ App.Main = {
           date: dateVal,
           type: row.querySelector('.exp-type')?.value || 'spotrebujte_do',
           quantity: isNaN(parsedQty) ? 1 : parsedQty,
-          aiPredicted: false
+          aiPredicted: row.dataset.estimated === 'true'
         });
       }
     });
@@ -792,15 +803,12 @@ App.Main = {
   },
 
   registerServiceWorker() {
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').then(registration => {
-          console.log('SW registrován:', registration.scope);
-        }).catch(err => {
-          console.warn('SW registrace selhala:', err);
-        });
-      });
-    }
+    if (!('serviceWorker' in navigator)) return;
+    const register = () => navigator.serviceWorker.register('./sw.js').catch(error => {
+      console.warn('SW registrace selhala:', error);
+    });
+    if (document.readyState === 'complete') register();
+    else window.addEventListener('load', register, { once: true });
   }
 };
 

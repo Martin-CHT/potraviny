@@ -1,4 +1,4 @@
-const CACHE_NAME = 'potraviny-v6';
+const CACHE_NAME = 'potraviny-v7';
 
 const ASSETS_TO_CACHE = [
   './',
@@ -56,7 +56,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
+          if (cacheName.startsWith('potraviny-v') && cacheName !== CACHE_NAME) {
             return caches.delete(cacheName);
           }
         })
@@ -70,36 +70,29 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // API calls (Open Food Facts, Google Sheets, OpenAI) — network only
-  if (url.hostname.includes('openfoodfacts.org') || 
-      url.hostname.includes('googleapis.com') || 
-      url.hostname.includes('openai.com')) {
-    event.respondWith(
-      fetch(event.request).catch(() => {
-        return new Response(JSON.stringify({ error: 'Offline' }), {
-          headers: { 'Content-Type': 'application/json' }
-        });
-      })
-    );
+  // Cache only the app shell and explicitly listed public libraries.
+  const scope = self.registration.scope;
+  const localAsset = ASSETS_TO_CACHE.some(asset => new URL(asset, scope).href === url.href);
+  const appNavigation = event.request.mode === 'navigate' &&
+    (url.origin + url.pathname === scope || url.origin + url.pathname === new URL('./index.html', scope).href);
+  if (!localAsset && !appNavigation && !CDN_ASSETS.includes(url.href)) return;
+
+  if (event.request.mode === 'navigate') {
+    // Don't persist query strings or authenticated sync responses.
+    event.respondWith(fetch(event.request).catch(async () =>
+      await caches.match(new URL('./index.html', scope).href) || Response.error()
+    ));
     return;
   }
 
-  // Static assets — stale-while-revalidate
-  event.respondWith(
-    caches.match(event.request).then((cachedResponse) => {
-      const fetchPromise = fetch(event.request).then((networkResponse) => {
-        if (networkResponse && networkResponse.ok) {
-          const responseClone = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseClone);
-          });
-        }
-        return networkResponse;
-      }).catch(() => cachedResponse);
-
-      return cachedResponse || fetchPromise;
-    })
-  );
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(event.request);
+    if (cached) return cached;
+    const response = await fetch(event.request);
+    if (response.ok) await cache.put(event.request, response.clone());
+    return response;
+  })());
 });
 
 // Push notifications
